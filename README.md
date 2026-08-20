@@ -51,6 +51,38 @@ python3 -m venv .venv
 
 未配置模型时，`ask` 会直接给出最相关的文档片段和引用；这已经可以用于查找资料。配置模型后，它会基于这些片段整理成带引用的自然语言回答。
 
+## 支持什么
+
+| 能力 | CLI | HTTP API |
+| --- | --- | --- |
+| 初始化知识库 | `ragwiki init` | `GET /health/ready` |
+| 导入、查看、版本、删除 | `ingest` / `list` / `show` / `delete` | `/v1/documents` |
+| 搜索、问答、重建索引 | `search` / `ask` / `reindex` | `/v1/search`、`/v1/ask`、`/v1/index/rebuild` |
+| SQL 安全校验 | — | `POST /v1/sql/validate` |
+
+启动 API：
+
+```bash
+.venv/bin/ragwiki --data-dir .ragwiki serve
+```
+
+访问 `http://127.0.0.1:8000/docs` 查看和测试全部接口。
+
+## 模型配置
+
+默认无需模型即可完成文档导入和关键词检索。
+
+如需语义检索和自然语言回答，复制 [`.env.example`](.env.example)，配置 Embedding 与 OpenAI-compatible Chat 服务：
+
+```bash
+set -a; . ./.env; set +a
+.venv/bin/ragwiki --data-dir .ragwiki reindex
+```
+
+- Embedding：提高相近语义内容的召回效果。
+- Chat 模型：根据检索到的文档生成带引用的回答。
+- 未配置模型：`ask` 返回相关片段和来源，不会伪造回答。
+
 ## 常用命令
 
 ```bash
