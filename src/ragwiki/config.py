@@ -21,6 +21,11 @@ class Settings:
     embedding_base_url: str = ""
     embedding_api_key: str = ""
     retrieval_candidate_limit: int = 30
+    llm_base_url: str = ""
+    llm_model: str = ""
+    llm_api_key: str = ""
+    context_char_budget: int = 6000
+    api_key: str = ""
 
     @property
     def database_path(self) -> Path:
@@ -39,4 +44,9 @@ class Settings:
             embedding_base_url=os.environ.get("RAGWIKI_EMBEDDING_BASE_URL", ""),
             embedding_api_key=os.environ.get("RAGWIKI_EMBEDDING_API_KEY", ""),
             retrieval_candidate_limit=int(os.environ.get("RAGWIKI_RETRIEVAL_CANDIDATE_LIMIT", 30)),
+            llm_base_url=os.environ.get("RAGWIKI_LLM_BASE_URL", ""),
+            llm_model=os.environ.get("RAGWIKI_LLM_MODEL", ""),
+            llm_api_key=os.environ.get("RAGWIKI_LLM_API_KEY", ""),
+            context_char_budget=int(os.environ.get("RAGWIKI_CONTEXT_CHAR_BUDGET", 6000)),
+            api_key=os.environ.get("RAGWIKI_API_KEY", ""),
         )

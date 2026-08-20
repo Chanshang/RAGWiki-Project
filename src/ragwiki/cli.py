@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import json
 from pathlib import Path
 from typing import Callable
@@ -10,6 +11,8 @@ from .documents import DocumentStore
 from .embeddings import provider_from_settings
 from .errors import RAGWikiError
 from .retrieval import RetrievalService
+from .rag import RAGService, chat_provider_from_settings
+from .api import run_server
 
 
 def _emit(value: object, as_json: bool) -> None:
@@ -47,6 +50,12 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("question")
     search.add_argument("--top-k", type=int, default=5)
     command("reindex")
+    ask = command("ask")
+    ask.add_argument("question")
+    ask.add_argument("--top-k", type=int, default=5)
+    serve = command("serve")
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8000)
     return parser
 
 
@@ -54,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     settings = Settings.from_env()
     if args.data_dir:
-        settings = Settings(args.data_dir, settings.max_document_bytes, settings.chunk_size, settings.chunk_overlap, settings.embedding_provider, settings.embedding_model, settings.embedding_base_url, settings.embedding_api_key, settings.retrieval_candidate_limit)
+        settings = replace(settings, data_dir=args.data_dir)
     store = DocumentStore(settings)
     try:
         if args.command == "init":
@@ -79,6 +88,12 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "reindex":
             count = RetrievalService(settings, provider_from_settings(settings)).rebuild()
             _emit({"indexed_chunks": count, "status": "complete"}, args.as_json)
+        elif args.command == "ask":
+            retrieval = RetrievalService(settings, provider_from_settings(settings))
+            result = RAGService(settings, retrieval, chat_provider_from_settings(settings)).ask(args.question, args.top_k)
+            _emit(result.as_dict(), args.as_json)
+        elif args.command == "serve":
+            run_server(settings, args.host, args.port)
         return 0
     except (RAGWikiError, FileNotFoundError, NotADirectoryError, ValueError) as exc:
         payload = exc.as_dict() if isinstance(exc, RAGWikiError) else {"code": "invalid_input", "message": str(exc)}

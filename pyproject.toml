@@ -7,15 +7,19 @@ name = "ragwiki"
 version = "0.1.0"
 description = "A local-first, generic Wiki and RAG backend"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.10"
 license = {text = "MIT"}
 authors = [{name = "RAGWiki Contributors"}]
-dependencies = []
+dependencies = [
+  "fastapi>=0.115,<0.136",
+  "starlette>=0.46,<0.47",
+  "uvicorn>=0.30,<0.43",
+  "python-multipart>=0.0.9,<0.1",
+  "sqlglot>=25,<31",
+  "httpx>=0.27,<0.29",
+]
 
 [project.optional-dependencies]
-api = ["fastapi>=0.115", "uvicorn>=0.30", "python-multipart>=0.0.9"]
-sql = ["sqlglot>=25"]
-remote = ["httpx>=0.27"]
 dev = ["pytest>=8"]
 
 [project.scripts]
