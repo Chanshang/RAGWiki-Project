@@ -4,7 +4,7 @@ from .api_contract import QueryRequest, QueryResponse
 from .config import Settings
 from .documents import DocumentStore, IngestResult
 from .indexer import build_manifest
-from .sql_guard import QueryPolicy, SqlPolicyError, validate_readonly_sql
+from .sql_guard import DEFAULT_QUERY_POLICY, QueryPolicy, SqlPolicyError, validate_readonly_sql
 
 __all__ = [
     "QueryPolicy",
@@ -12,6 +12,7 @@ __all__ = [
     "QueryResponse",
     "Settings",
     "DocumentStore",
+    "DEFAULT_QUERY_POLICY",
     "IngestResult",
     "SqlPolicyError",
     "build_manifest",

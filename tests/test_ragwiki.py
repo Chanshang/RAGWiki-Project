@@ -29,6 +29,20 @@ class RAGWikiTests(unittest.TestCase):
         with self.assertRaises(SqlPolicyError):
             validate_readonly_sql("DELETE FROM workspace_activity", {}, policy)
 
+    def test_guard_rejects_multiple_statements_and_comments(self) -> None:
+        policy = QueryPolicy(frozenset({"workspace_activity"}))
+        for sql in (
+            "SELECT * FROM workspace_activity; SELECT * FROM workspace_activity",
+            "SELECT * FROM workspace_activity -- not allowed",
+        ):
+            with self.subTest(sql=sql), self.assertRaises(SqlPolicyError):
+                validate_readonly_sql(sql, {}, policy)
+
+    def test_guard_supports_cte_but_checks_the_underlying_table(self) -> None:
+        policy = QueryPolicy(frozenset({"workspace_activity"}))
+        result = validate_readonly_sql("WITH scoped AS (SELECT * FROM workspace_activity) SELECT * FROM scoped", {}, policy)
+        self.assertIn("WITH scoped", result)
+
 
 if __name__ == "__main__":
     unittest.main()

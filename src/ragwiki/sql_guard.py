@@ -1,19 +1,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import re
 from typing import Mapping
 
-_FORBIDDEN = re.compile(
-    r"\b(?:insert|update|delete|drop|alter|create|grant|revoke|truncate|call|exec|load|outfile)\b",
-    re.IGNORECASE,
-)
-_TABLE_REFERENCE = re.compile(r"\b(?:from|join)\s+([a-zA-Z_][\w.]*)", re.IGNORECASE)
-_NAMED_PARAMETER = re.compile(r":([a-zA-Z_][\w]*)")
+import sqlglot
+from sqlglot import exp
+from sqlglot.errors import ParseError
+
+from .errors import RAGWikiError
 
 
-class SqlPolicyError(ValueError):
-    """A candidate query violated the read-only query contract."""
+class SqlPolicyError(RAGWikiError):
+    """A candidate query violated the SQLite read-only query contract."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__("sql_policy_violation", message)
 
 
 @dataclass(frozen=True)
@@ -21,37 +22,42 @@ class QueryPolicy:
     allowed_tables: frozenset[str]
 
 
-def validate_readonly_sql(
-    sql: str, parameters: Mapping[str, object], policy: QueryPolicy
-) -> str:
-    """Validate a deliberately small SQL subset before a read-only adapter runs it.
+DEFAULT_QUERY_POLICY = QueryPolicy(frozenset({"workspace_activity", "project_tasks"}))
 
-    This demo intentionally fails closed. A production service should additionally
-    parse SQL with an AST parser and run under a database account with read-only,
-    least-privilege permissions.
+
+def validate_readonly_sql(sql: str, parameters: Mapping[str, object], policy: QueryPolicy) -> str:
+    """Parse and validate one SQLite ``SELECT`` statement with an AST allow-list.
+
+    This module intentionally validates rather than executes SQL. Production callers
+    still need a least-privilege, read-only database identity and query limits.
     """
     statement = sql.strip()
     if not statement:
         raise SqlPolicyError("empty SQL is not allowed")
-    if ";" in statement.rstrip(";"):
-        raise SqlPolicyError("only one SQL statement is allowed")
-    statement = statement.rstrip(";").strip()
-    if not re.match(r"^(select|with)\b", statement, re.IGNORECASE):
-        raise SqlPolicyError("only SELECT or WITH queries are allowed")
     if "--" in statement or "/*" in statement or "*/" in statement:
         raise SqlPolicyError("SQL comments are not allowed")
-    if _FORBIDDEN.search(statement):
-        raise SqlPolicyError("query contains a forbidden keyword")
+    try:
+        expressions = sqlglot.parse(statement, read="sqlite")
+    except ParseError as exc:
+        raise SqlPolicyError("SQL could not be parsed as SQLite") from exc
+    if len(expressions) != 1:
+        raise SqlPolicyError("only one SQL statement is allowed")
+    expression = expressions[0]
+    if not isinstance(expression, exp.Select):
+        raise SqlPolicyError("only SELECT or WITH ... SELECT queries are allowed")
+    if expression.find(exp.Into):
+        raise SqlPolicyError("SELECT INTO is not allowed")
 
-    referenced = {match.group(1).split(".")[-1].lower() for match in _TABLE_REFERENCE.finditer(statement)}
+    cte_names = {cte.alias_or_name.lower() for cte in expression.ctes}
+    referenced = {table.name.lower() for table in expression.find_all(exp.Table) if table.name.lower() not in cte_names}
     if not referenced:
         raise SqlPolicyError("query must reference an allowed table")
     unknown = referenced - {table.lower() for table in policy.allowed_tables}
     if unknown:
         raise SqlPolicyError(f"table is outside the allow-list: {', '.join(sorted(unknown))}")
 
-    declared = set(_NAMED_PARAMETER.findall(statement))
+    declared = {placeholder.name for placeholder in expression.find_all(exp.Placeholder)}
     supplied = set(parameters)
     if declared != supplied:
         raise SqlPolicyError("declared SQL parameters must exactly match supplied parameters")
-    return statement
+    return expression.sql(dialect="sqlite")
