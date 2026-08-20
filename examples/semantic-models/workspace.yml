@@ -1,0 +1,17 @@
+version: 1
+entity: workspace_activity
+description: Fictional collaboration activity for architecture demonstration.
+dimensions:
+  - name: activity_date
+    type: date
+  - name: team
+    type: string
+  - name: activity_kind
+    type: string
+metrics:
+  - name: activity_count
+    expression: COUNT(*)
+    description: Number of fictional activity records.
+access:
+  allowed_tables:
+    - workspace_activity
