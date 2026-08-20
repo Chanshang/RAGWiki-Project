@@ -43,16 +43,16 @@ class DocumentStore:
     def initialize(self) -> None:
         initialize(self.settings.database_path)
 
-    def ingest_file(self, path: Path, tags: tuple[str, ...] = (), request_id: str | None = None) -> IngestResult:
+    def ingest_file(self, path: Path, tags: tuple[str, ...] = (), request_id: str | None = None, source: str | None = None) -> IngestResult:
         if not path.is_file():
             raise FileNotFoundError(path)
         if path.stat().st_size > self.settings.max_document_bytes:
-            raise DocumentTooLarge(path.name, self.settings.max_document_bytes)
+            raise DocumentTooLarge(source or path.name, self.settings.max_document_bytes)
         try:
             content = path.read_text(encoding="utf-8")
         except UnicodeDecodeError as exc:
-            raise DocumentEncodingInvalid(path.name) from exc
-        return self.ingest_text(content, source=path.name, title=path.stem, tags=tags, request_id=request_id)
+            raise DocumentEncodingInvalid(source or path.name) from exc
+        return self.ingest_text(content, source=source or path.name, title=path.stem, tags=tags, request_id=request_id)
 
     def ingest_text(self, content: str, *, source: str, title: str | None = None, tags: tuple[str, ...] = (), request_id: str | None = None) -> IngestResult:
         media_type = _media_type(source)
@@ -104,7 +104,7 @@ class DocumentStore:
             raise NotADirectoryError(root)
         results: list[IngestResult] = []
         for path in sorted(candidate for candidate in root.rglob("*") if candidate.is_file() and candidate.suffix.lower() in {".md", ".txt"}):
-            results.append(self.ingest_file(path, tags))
+            results.append(self.ingest_file(path, tags, source=path.relative_to(root).as_posix()))
         return results
 
     def list_documents(self, *, limit: int = 50, offset: int = 0, include_deleted: bool = False) -> list[dict[str, object]]:

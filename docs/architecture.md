@@ -1,50 +1,32 @@
 # Architecture
 
-## 组件职责
+## 模块边界
 
-| 组件 | 输入 | 输出 | 责任 |
-| --- | --- | --- | --- |
-| Asset Indexer | Markdown / YAML 资产 | 资产清单 | 生成稳定 ID、摘要、标签和内容哈希。 |
-| Semantic Catalog | 实体、字段、指标定义 | 可路由上下文 | 约束可检索概念与允许的分析范围。 |
-| Query Contract | 用户问题、会话上下文 | 结构化请求 | 在边界处校验输入、关联 ID 和参数。 |
-| Retrieval Router | 问题、资产清单、语义目录 | 引用集合 / 查询计划 | 决定走文档召回、结构化分析或混合路径。 |
-| SQL Safety Guard | 候选 SQL、参数、表白名单 | 已验证 SQL / 拒绝理由 | 以默认拒绝策略保护数据访问。 |
-| Audit Sink | 请求、引用、决策、结果摘要 | 追加事件 | 为排障与复盘保留最小可用证据。 |
+| 模块 | 负责 | 不负责 |
+| --- | --- | --- |
+| `documents` / `database` | SQLite 迁移、版本、分块、FTS5 与审计事务 | 模型调用、召回排序 |
+| `chunking` | 文本规范化与标题/段落分块 | 存储、检索 |
+| `retrieval` | BM25、向量余弦、RRF 与引用结果 | 文档写入、Prompt |
+| `embeddings` / `rag` | 可选模型适配、有界上下文和引用校验 | 存储密钥、伪造无模型答案 |
+| `api` / `cli` | 对外输入输出、认证、运行入口 | 直接读写 SQLite 表 |
+| `sql_guard` | 匿名 SQLite SQL 的 AST 只读校验 | 执行 SQL、权限注入 |
 
-## 查询流程
+## 数据流
 
-1. 客户端提交带 `request_id` 的问题与命名参数。
-2. `Query Contract` 校验基础格式，并为后续记录创建关联 ID。
-3. `Retrieval Router` 使用语义目录限定召回范围；文档路径返回引用，分析路径生成候选 SQL。
-4. `SQL Safety Guard` 验证语句类型、分隔符、注释、表名和参数集合。拒绝时直接返回原因，不执行重试。
-5. 通过校验的只读查询才可交给数据适配器；回答携带引用和审计摘要。
+```text
+导入文本 → UTF-8/大小/类型校验 → 分块
+       → SQLite 单事务（版本、chunks、FTS5、审计）
+
+问题 → BM25 + 可选向量 → RRF → 片段 + 引用 → 可选 LLM
+```
+
+活动索引只包含 `active` 文档的 `current_version` 分块；新版本与软删除会移除旧 FTS5 条目，历史正文与审计记录保留。
 
 ## 信任边界
 
-```text
-Untrusted: question / LLM candidate SQL
-               │
-               v
-        contract validation
-               │
-               v
-       semantic allow-list
-               │
-               v
-        SQL safety guard
-               │
-               v
-Trusted: read-only adapter / audit sink
-```
+- 上传内容、查询与 LLM 输出均视为不可信输入。
+- 模型密钥只取自环境变量，不写入 SQLite、审计或响应。
+- 没有 LLM 时返回 `retrieval_only`；有 LLM 时回答必须携带真实召回引用，否则返回 `generation_failed` 且保留检索结果。
+- 无 API Key 只能监听 loopback；SQL 模块仅验证，不连接外部数据库。
 
-LLM 被视为不可信的计划生成器，而不是数据库调用方。除了 SQL Guard，生产接入仍应采用最小权限凭据、网络隔离、查询超时和速率限制，形成纵深防御。
-
-## 数据资产生命周期
-
-知识资产由人工维护，索引器只读取明确指定的目录。每次构建通过内容哈希识别变更，并输出不含正文的 manifest。这样，检索服务既能获取必要的来源信息，又不需要把原始资产复制到审计日志中。
-
-## 非目标
-
-- 不实现完整模型服务、向量数据库或数据库连接器；
-- 不提供任何真实组织、客户、产品或经营数据；
-- 不把安全校验视为权限系统的替代品。
+SQLite + FTS5 的目标是离线、单机和小规模演示。多租户、高并发或海量向量场景应采用隔离的元数据、全文检索、向量检索与审计服务。

@@ -1,82 +1,95 @@
 # RAGWiki Project
 
-面向团队知识库的 RAG 架构展示项目：将非结构化知识、语义模型和受控分析查询组织成一条可审计的检索链路。
+一个可本地运行、面向个人或小团队知识库的 Wiki + RAG 后端。它将 Markdown/TXT 保存为可追溯版本，默认用 SQLite FTS5 执行离线关键词检索；配置兼容 Embedding 和 LLM 后可升级为混合检索与带引用的问答。
 
-> 这是为公开展示重新整理的架构实现。仓库仅含虚构示例与最小代码骨架，不包含生产数据、内部配置、部署脚本或服务凭据，也不以一键部署为目标。
+> 这是通用化重实现项目。所有示例均为虚构内容；不包含任何组织数据、内部配置、生产部署脚本或凭据。
 
-## 解决的问题
+## 能做什么
 
-通用 RAG 在团队知识场景中容易出现两个问题：回答缺乏可追溯来源，以及模型生成的分析 SQL 越过数据权限和安全边界。RAGWiki 把“召回知识”和“执行分析”拆为两条受控路径：
-
-- Markdown 知识被编译为带来源、版本摘要和标签的索引清单；
-- YAML 语义模型将自然语言中的概念映射为允许查询的实体、维度和指标；
-- SQL 在进入数据访问层前必须通过只读、单语句、表白名单和参数契约校验；
-- 每次查询生成结构化审计记录，便于定位输入、检索范围和拒绝原因。
+- 导入单个或递归目录中的 `.md` / `.txt`；相同来源的新内容创建版本，重复导入幂等。
+- SQLite 持久化正文、版本、分块、向量与审计事件；删除是软删除，历史版本保留。
+- 无模型、无网络时即可使用 SQLite FTS5 BM25 搜索和检索式问答。
+- 可选 OpenAI-compatible / `sentence-transformers` Embedding，用向量相似度 + RRF 混合检索。
+- 未配置 LLM 时返回 `retrieval_only` 及引用；配置 OpenAI-compatible Chat API 后，只接受包含实际引用的答案。
+- 提供 CLI、Swagger/OpenAPI、以及独立的 SQL AST 只读验证接口。
 
 ## 架构
 
 ```text
-知识文档 / 语义模型
-        │
-        ├─ 资产索引器 ──────> Manifest（来源、标签、摘要、哈希）
-        │
-用户问题 ─> Query Contract ─> 检索与语义路由 ─> LLM / Query Planner
-                                                    │
-                                                    v
-                                            SQL Safety Guard
-                                      （只读 · 单语句 · 白名单）
-                                                    │
-                                                    v
-                                           Read-only Data Adapter
-                                                    │
-                                                    v
-                                      Answer + Citation + Audit Event
+Markdown / TXT → 校验 / 分块 → SQLite（文档、版本、审计）→ FTS5
+用户问题 ─────────────────────→ BM25 + 可选向量 → RRF → 引用
+                                                       ├─ 无 LLM：retrieval_only
+                                                       └─ 有 LLM：带引用回答
 ```
 
-详细职责、数据流与信任边界见 [docs/architecture.md](docs/architecture.md)。
+详见 [架构说明](docs/architecture.md) 和 [完整设计](docs/superpowers/specs/2026-08-20-RAGWiki完整通用版设计.md)。
 
-## 代码导览
+## 5 分钟运行
 
-| 路径 | 作用 |
-| --- | --- |
-| `src/ragwiki/indexer.py` | 读取匿名 Markdown 知识文档，生成稳定、可审计的资产清单。 |
-| `src/ragwiki/sql_guard.py` | 演示查询执行前的最小安全闸：拒绝写操作、多语句、注释、越权表与未声明参数。 |
-| `src/ragwiki/models.py` | 定义知识资产、语义实体与审计事件的数据契约。 |
-| `src/ragwiki/api_contract.py` | 定义查询请求/响应的输入输出边界，不耦合具体 Web 框架。 |
-| `examples/` | 本次新写的虚构团队协作示例，不对应任何真实业务。 |
+要求：Python 3.10+ 和带 FTS5 的 SQLite。以下流程不调用外部模型。
 
-## 关键设计点
+```bash
+git clone git@github.com:Chanshang/RAGWiki-Project.git
+cd RAGWiki-Project
+python3 -m venv .venv
+.venv/bin/pip install -e ".[dev]"
 
-### 1. 检索和执行解耦
+.venv/bin/ragwiki --data-dir .ragwiki init --json
+.venv/bin/ragwiki --data-dir .ragwiki ingest examples/knowledge --tag demo --json
+.venv/bin/ragwiki --data-dir .ragwiki list --json
+.venv/bin/ragwiki --data-dir .ragwiki search "knowledge updates" --top-k 3 --json
+.venv/bin/ragwiki --data-dir .ragwiki ask "How should knowledge be updated?" --json
+```
 
-文档召回答复“依据是什么”，结构化查询回答“指标是多少”。两者在路由层汇合，但数据权限和执行安全只由查询路径承担，避免把 LLM 输出直接交给数据库。
+最后一条在未配置 LLM 时会返回 `answer: null`、`generation_mode: "retrieval_only"` 与文档引用。目录导入保留相对路径，所以 `engineering/guide.md` 与 `people/guide.md` 是不同文档。数据目录 `.ragwiki/` 已被 Git 忽略。
 
-### 2. 语义模型先于 SQL
+## HTTP API
 
-模型只能从已声明的实体、字段和指标中构建查询。语义模型既是检索提示，也是访问约束的上游契约，降低字段幻觉和口径不一致的概率。
+```bash
+.venv/bin/ragwiki --data-dir .ragwiki serve --host 127.0.0.1 --port 8000
+```
 
-### 3. Fail closed 的查询安全
+访问 `http://127.0.0.1:8000/docs` 查看 Swagger。可用 JSON 导入、搜索和问答：
 
-SQL Guard 默认拒绝：只接受 `SELECT` / `WITH`、只允许一条语句、拒绝注释与危险关键字，并校验每张表和每个命名参数。任何不能明确证明安全的输入都不会下发。
+```bash
+curl -X POST http://127.0.0.1:8000/v1/documents -H 'content-type: application/json' \
+  -d '{"source":"notes.md","title":"Notes","content":"# Notes\n\nKeep decisions documented.","tags":["demo"]}'
+curl -X POST http://127.0.0.1:8000/v1/search -H 'content-type: application/json' \
+  -d '{"question":"How are decisions recorded?","top_k":3}'
+```
 
-### 4. 可追溯性优先
+每个成功响应都包含 `request_id`（也可传 `x-request-id`）。配置 `RAGWIKI_API_KEY` 后，所有 `/v1/*` 路由需提供 `x-api-key`；无 API Key 时服务拒绝监听非 loopback 地址。
 
-每个知识资产都保留来源路径、内容哈希和标签；查询结果关联审计事件。这样可以回答“使用了哪些资料”“为什么拒绝执行”以及“资产是否变更”。
+## 可选模型配置
 
-## 简历可用的项目描述
+复制 [`.env.example`](.env.example) 并按实际服务填写。项目不自动读取 `.env`，可以由 shell 或部署平台加载：
 
-> 设计并实现面向团队知识库的 RAG 架构，将 Markdown 知识索引、YAML 语义模型与受控 SQL 查询解耦；构建只读 SQL 安全闸（单语句、白名单、参数校验）和可追溯审计契约，降低 LLM 直连数据源带来的越权与不可解释风险。
+```bash
+set -a; . ./.env; set +a
+.venv/bin/ragwiki --data-dir .ragwiki reindex --json
+.venv/bin/ragwiki --data-dir .ragwiki ask "Your question" --json
+```
 
-面试时可重点展开：
+默认 `RAGWIKI_EMBEDDING_PROVIDER=none`。远程服务均走 OpenAI-compatible API；密钥只从环境读取，不写入数据库、审计事件或响应。
 
-- 为什么 RAG 检索与分析查询不能共用同一条无约束路径；
-- 如何把语义模型同时作为 Prompt 上下文与查询治理契约；
-- 为什么安全层采用默认拒绝，而不是用黑名单“修补”危险 SQL；
-- 如何借助哈希、来源和审计事件完成问题回放。
+## 接口与安全边界
 
-## 使用范围
+| 能力 | CLI | HTTP |
+| --- | --- | --- |
+| 初始化 | `ragwiki init` | `GET /health/ready` |
+| 导入、版本、删除 | `ingest` / `list` / `show` / `delete` | `/v1/documents` |
+| 搜索、问答、重建 | `search` / `ask` / `reindex` | `/v1/search`、`/v1/ask`、`/v1/index/rebuild` |
+| SQL 校验 | — | `POST /v1/sql/validate` |
 
-代码以 Python 标准库实现，适合阅读、演示和二次开发。`sql_guard.py` 的解析策略是刻意收紧的展示版本；生产环境应配合真实 SQL AST 解析器、数据库只读账号、行列级权限、限流和独立审计存储。
+SQL 接口只使用 SQLGlot AST 验证匿名 SQLite SQL：仅单条 `SELECT` / `WITH … SELECT`、允许表 `workspace_activity` / `project_tasks` 且命名参数精确匹配。它不连接或执行任何数据库；生产环境仍需只读账号、行列级权限、限流和审计。
+
+## 开发与当前边界
+
+```bash
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+测试覆盖版本、软删除、分块、BM25、RRF、引用约束、API Key、监听保护及 SQL AST 策略。第一版只提供后端、CLI 和 API；SQLite + FTS5 适合本地和小规模演示，不是高并发或大规模向量库方案。
 
 ## License
 

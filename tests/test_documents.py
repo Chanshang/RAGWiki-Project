@@ -56,6 +56,16 @@ class DocumentStoreTests(unittest.TestCase):
         with self.assertRaises(DocumentTypeUnsupported):
             self.store.ingest_text("binary", source="attachment.pdf")
 
+    def test_directory_import_keeps_relative_sources_for_same_named_files(self) -> None:
+        root = self.data_dir.parent / "knowledge"
+        (root / "engineering").mkdir(parents=True)
+        (root / "people").mkdir()
+        (root / "engineering" / "guide.md").write_text("Engineering guide", encoding="utf-8")
+        (root / "people" / "guide.md").write_text("People guide", encoding="utf-8")
+        results = self.store.ingest_directory(root)
+        self.assertEqual(len(results), 2)
+        self.assertEqual({item["source"] for item in self.store.list_documents()}, {"engineering/guide.md", "people/guide.md"})
+
 
 class ChunkingTests(unittest.TestCase):
     def test_markdown_heading_path_and_overlap(self) -> None:
