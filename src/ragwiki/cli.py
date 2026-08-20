@@ -7,7 +7,9 @@ from typing import Callable
 
 from .config import Settings
 from .documents import DocumentStore
+from .embeddings import provider_from_settings
 from .errors import RAGWikiError
+from .retrieval import RetrievalService
 
 
 def _emit(value: object, as_json: bool) -> None:
@@ -41,6 +43,10 @@ def build_parser() -> argparse.ArgumentParser:
     show.add_argument("document_id")
     delete = command("delete")
     delete.add_argument("document_id")
+    search = command("search")
+    search.add_argument("question")
+    search.add_argument("--top-k", type=int, default=5)
+    command("reindex")
     return parser
 
 
@@ -48,7 +54,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     settings = Settings.from_env()
     if args.data_dir:
-        settings = Settings(args.data_dir, settings.max_document_bytes, settings.chunk_size, settings.chunk_overlap)
+        settings = Settings(args.data_dir, settings.max_document_bytes, settings.chunk_size, settings.chunk_overlap, settings.embedding_provider, settings.embedding_model, settings.embedding_base_url, settings.embedding_api_key, settings.retrieval_candidate_limit)
     store = DocumentStore(settings)
     try:
         if args.command == "init":
@@ -67,6 +73,12 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "delete":
             store.delete_document(args.document_id)
             _emit({"document_id": args.document_id, "status": "deleted"}, args.as_json)
+        elif args.command == "search":
+            mode, results = RetrievalService(settings, provider_from_settings(settings)).search(args.question, args.top_k)
+            _emit({"retrieval_mode": mode, "results": [result.as_dict() for result in results]}, args.as_json)
+        elif args.command == "reindex":
+            count = RetrievalService(settings, provider_from_settings(settings)).rebuild()
+            _emit({"indexed_chunks": count, "status": "complete"}, args.as_json)
         return 0
     except (RAGWikiError, FileNotFoundError, NotADirectoryError, ValueError) as exc:
         payload = exc.as_dict() if isinstance(exc, RAGWikiError) else {"code": "invalid_input", "message": str(exc)}

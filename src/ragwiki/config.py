@@ -16,6 +16,11 @@ class Settings:
     max_document_bytes: int = 5 * 1024 * 1024
     chunk_size: int = 1200
     chunk_overlap: int = 150
+    embedding_provider: str = "none"
+    embedding_model: str = ""
+    embedding_base_url: str = ""
+    embedding_api_key: str = ""
+    retrieval_candidate_limit: int = 30
 
     @property
     def database_path(self) -> Path:
@@ -29,4 +34,9 @@ class Settings:
             max_document_bytes=int(os.environ.get("RAGWIKI_MAX_DOCUMENT_BYTES", 5 * 1024 * 1024)),
             chunk_size=int(os.environ.get("RAGWIKI_CHUNK_SIZE", 1200)),
             chunk_overlap=int(os.environ.get("RAGWIKI_CHUNK_OVERLAP", 150)),
+            embedding_provider=os.environ.get("RAGWIKI_EMBEDDING_PROVIDER", "none"),
+            embedding_model=os.environ.get("RAGWIKI_EMBEDDING_MODEL", ""),
+            embedding_base_url=os.environ.get("RAGWIKI_EMBEDDING_BASE_URL", ""),
+            embedding_api_key=os.environ.get("RAGWIKI_EMBEDDING_API_KEY", ""),
+            retrieval_candidate_limit=int(os.environ.get("RAGWIKI_RETRIEVAL_CANDIDATE_LIMIT", 30)),
         )
